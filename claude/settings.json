@@ -11,7 +11,14 @@
       "Bash(git diff:*)",
       "Bash(git log:*)",
       "Bash(git show:*)",
-      "Bash(git branch:*)"
+      "Bash(git branch:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git checkout -b:*)",
+      "Bash(git switch:*)",
+      "Bash(git fetch:*)",
+      "Bash(git pull:*)",
+      "Bash(uv sync:*)"
     ],
     "deny": [
       "Bash(ssh vulcan:*)",
@@ -27,7 +34,10 @@
       "Edit(~/.bashrc)",
       "Write(~/.bashrc)",
       "Edit(~/.ssh/**)",
-      "Write(~/.ssh/**)"
+      "Write(~/.ssh/**)",
+      "Bash(git switch -f:*)",
+      "Bash(git switch --force:*)",
+      "Bash(git switch --discard-changes:*)"
     ]
   }
 }

@@ -16,18 +16,20 @@ Details about every machine are in `~/scripts/clusters/README.md`.
   results back to `/global/scratch` at the end.
 
 ## Running things
+- When building a project environment on `cs.ubc.ca` machines, build it as a
+  CPU job: `claude-job cpu --time 60 --cpus 8 --mem 16 --name uv-sync -- uv sync --compile-bytecode`.
 - Run GPU or CPU-heavy work only through `claude-job` (see `claude-job --help`):
   `claude-job gpu --time 15 --name smoke -- uv run python -m pytest tests/`.
   It caps time, CPUs, memory and concurrent jobs, and logs every submission.
   Do not use `sbatch`, `srun` or `salloc` directly, and don't run heavy work on
   `cersei` itself (quick checks under a minute are fine).
-- After submitting, check with `claude-job status JOBID` and
-  `claude-job log JOBID`. To wait for a job, don't `sleep` in the foreground:
-  run a polling loop in the background (or with Monitor) so you're woken when
-  it ends, e.g.
-  `until ! claude-job status JOBID | grep -qE 'PENDING|RUNNING|CONFIGURING'; do sleep 60; done`.
-  Poll no more than once a minute (each check is an SSH call to submit-cs),
-  and set the loop's timeout to a bit more than the job's `--time`.
+- After submitting, wait with `claude-job wait JOBID`, run in the background
+  (or with Monitor) so you're woken when it ends; don't `sleep` in the
+  foreground or write your own polling loops (they need approval). It checks
+  once a minute, gives up after 200 minutes by default (`claude-job wait JOBID
+  MINUTES` to change that), and prints the job's final state and the end of
+  its log. Exit status: 0 completed, 1 failed, 2 still running at the limit.
+  `claude-job status` and `claude-job log JOBID` are for quick checks.
 - If a job fails, read the log, fix the cause, and resubmit. Don't resubmit the
   same failing job unchanged, and stop after a few attempts to report back.
 - Python: use `uv` (`uv run ...`). Never use the shared Anaconda under

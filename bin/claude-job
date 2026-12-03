@@ -8,6 +8,10 @@
 #   claude-job cpu [options] -- COMMAND...   CPU only on ada_cpu_short
 #   claude-job status [JOBID]                your claude-* jobs (queue + recent)
 #   claude-job log JOBID [LINES]             tail a job's output
+#   claude-job wait JOBID [MIN] [LINES]      wait up to MIN minutes (default 200)
+#                                            for a job to finish, then show its
+#                                            state and the end of its log. Meant
+#                                            to run in the background.
 #   claude-job cancel JOBID                  cancel one of your claude-* jobs
 #
 # Options: --time MIN, --cpus N, --mem GB, --name NAME, --dry-run
@@ -38,7 +42,7 @@ SLURM_BIN=${CLAUDE_JOB_SLURM_BIN:-/opt/slurm/bin}
 # -----------------------------------------------------------------------------
 
 die() { echo "claude-job: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 # Run a Slurm command here if this machine has Slurm, else on the login node.
 slurm() {
@@ -51,6 +55,19 @@ slurm() {
 my_active_jobs() { slurm squeue -h -u "$USER" -o '%i %j' | awk '$2 ~ /^claude-/'; }
 
 is_int() { [[ $1 =~ ^[0-9]+$ ]]; }
+
+print_log() {  # JOBID LINES
+  local f
+  f=$(ls logs/claude/*-"$1".out 2>/dev/null | head -1) || true
+  if [ -z "$f" ]; then
+    echo "claude-job: no log for job $1 under $(pwd)/logs/claude (run from the directory you submitted from)" >&2
+    return 1
+  fi
+  echo "== $f"; tail -n "$2" "$f"
+}
+
+# Slurm states in which a job hasn't finished yet.
+ACTIVE_STATES='^(PENDING|CONFIGURING|RUNNING|COMPLETING|SUSPENDED|REQUEUED|REQUEUE_HOLD|REQUEUE_FED|RESIZING|SIGNALING|STAGE_OUT)$'
 
 cmd=${1:-}; [ -n "$cmd" ] || usage 1; shift
 
@@ -71,10 +88,28 @@ case $cmd in
   log)
     [ $# -ge 1 ] && is_int "$1" || die "usage: claude-job log JOBID [LINES]"
     lines=${2:-80}; is_int "$lines" || die "LINES must be a number"
-    f=$(ls logs/claude/*-"$1".out 2>/dev/null | head -1) || true
-    [ -n "$f" ] || die "no log for job $1 under $(pwd)/logs/claude (run from the directory you submitted from)"
-    echo "== $f"; tail -n "$lines" "$f"
+    print_log "$1" "$lines" || exit 1
     exit ;;
+
+  wait)
+    [ $# -ge 1 ] && is_int "$1" || die "usage: claude-job wait JOBID [MINUTES] [LINES]"
+    id=$1 limit=${2:-200} lines=${3:-40}
+    is_int "$limit" && [ "$limit" -ge 1 ] && [ "$limit" -le 240 ] || die "MINUTES must be 1-240"
+    is_int "$lines" || die "LINES must be a number"
+    deadline=$(( $(date +%s) + limit * 60 ))
+    while :; do
+      state=$(slurm squeue -h -j "$id" -o '%T' 2>/dev/null | head -1) || state=""
+      [[ $state =~ $ACTIVE_STATES ]] || break
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "Job $id is still $state after $limit min. Run 'claude-job wait $id' again to keep waiting."
+        exit 2
+      fi
+      sleep "${CLAUDE_JOB_POLL:-60}"   # each check is an SSH call to submit-cs
+    done
+    final=$(slurm sacct -X -n -P -j "$id" -o State,ExitCode,Elapsed,NodeList 2>/dev/null | head -1) || final=""
+    echo "Job $id finished: ${final:-state unknown (not in sacct yet)}" | sed 's/|/  exit /; s/|/  elapsed /; s/|/  on /'
+    print_log "$id" "$lines" || true
+    case $final in COMPLETED*) exit 0 ;; *) exit 1 ;; esac ;;
 
   cancel)
     [ $# -eq 1 ] && is_int "$1" || die "usage: claude-job cancel JOBID"

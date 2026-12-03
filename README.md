@@ -31,13 +31,16 @@ replaces. After `git pull`, re-run it to pick up new permission rules.
 
 - **Where it runs:** `claude remote-control` in tmux on `cersei`
   (`claude/start-server.sh`), reachable from claude.ai/code and the Claude app.
-- **Asks by default:** `rc-settings.json` turns auto mode off, so anything not
-  explicitly allowed needs approval (sent as a push notification if enabled with
-  `/config`).
+- **Mode:** `rc-settings.json` turns auto mode off and starts sessions in
+  `acceptEdits`: file edits inside the working folder go through without asking
+  (they're reversible and show up in git diffs), but commands not explicitly
+  allowed need approval (sent as a push notification if enabled with `/config`).
 - **Allowed without asking** (`claude/settings.json`): `claude-job`, Slurm status
   commands (`squeue`, `sacct`, `sinfo`; from lab machines use `claude-job status`), `nvidia-smi`,
-  `sleep`, and read-only git commands.
-- **Denied outright:** SSH to Vulcan, force-pushes and pushes to main/master, and
+  `sleep`, read-only git commands, `git add`/`commit`/`fetch`/`pull`, creating
+  and switching branches, and `uv sync`.
+- **Denied outright:** SSH to Vulcan, force-pushes and pushes to main/master,
+  `git switch --force`, and
   edits to `~/scripts`, `~/.claude`, `~/.bashrc` and `~/.ssh` (so Claude can't
   change its own rules).
 - **Instructions:** `claude/CLAUDE.md`, loaded in every session on UBC machines.
@@ -59,6 +62,7 @@ claude-job gpu --time 15 --name smoke -- uv run python -m pytest training/
 claude-job cpu --time 60 --cpus 8 -- uv run python some_script.py
 claude-job status [JOBID]
 claude-job log JOBID
+claude-job wait JOBID        # until it ends, checking once a minute; meant for the background
 claude-job cancel JOBID
 ```
 

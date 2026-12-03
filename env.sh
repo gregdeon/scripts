@@ -11,5 +11,3 @@ case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$P
 # Home is a 10 GB NFS quota: keep uv's cache and Python installs on /global/scratch.
 export UV_CACHE_DIR=/global/scratch/$USER/.cache/uv
 export UV_PYTHON_INSTALL_DIR=/global/scratch/$USER/.local/uv-python
-# Precompile .pyc files at install time so imports don't write them over NFS.
-export UV_COMPILE_BYTECODE=1
