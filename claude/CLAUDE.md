@@ -22,8 +22,12 @@ Details about every machine are in `~/scripts/clusters/README.md`.
   Do not use `sbatch`, `srun` or `salloc` directly, and don't run heavy work on
   `cersei` itself (quick checks under a minute are fine).
 - After submitting, check with `claude-job status JOBID` and
-  `claude-job log JOBID`. Wait with short `sleep`s (a few minutes at most per
-  command) rather than one long blocking command.
+  `claude-job log JOBID`. To wait for a job, don't `sleep` in the foreground:
+  run a polling loop in the background (or with Monitor) so you're woken when
+  it ends, e.g.
+  `until ! claude-job status JOBID | grep -qE 'PENDING|RUNNING|CONFIGURING'; do sleep 60; done`.
+  Poll no more than once a minute (each check is an SSH call to submit-cs),
+  and set the loop's timeout to a bit more than the job's `--time`.
 - If a job fails, read the log, fix the cause, and resubmit. Don't resubmit the
   same failing job unchanged, and stop after a few attempts to report back.
 - Python: use `uv` (`uv run ...`). Never use the shared Anaconda under
