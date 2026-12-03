@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(claude-job:*)",
+      "Bash(squeue:*)",
+      "Bash(sacct:*)",
+      "Bash(sinfo:*)",
+      "Bash(ssh submit-cs squeue:*)",
+      "Bash(ssh submit-cs sacct:*)",
+      "Bash(ssh submit-cs sinfo:*)",
+      "Bash(nvidia-smi:*)",
+      "Bash(sleep:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)"
+    ],
+    "deny": [
+      "Bash(ssh vulcan:*)",
+      "Bash(ssh vulcan.alliancecan.ca:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin master:*)",
+      "Edit(~/scripts/**)",
+      "Write(~/scripts/**)",
+      "Edit(~/.claude/**)",
+      "Write(~/.claude/**)",
+      "Edit(~/.bashrc)",
+      "Write(~/.bashrc)",
+      "Edit(~/.ssh/**)",
+      "Write(~/.ssh/**)"
+    ]
+  }
+}

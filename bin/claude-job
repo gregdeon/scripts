@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# claude-job: submit small, capped Slurm jobs on the UBC CS cluster from any
+# lab machine, and keep a record of them. Written so an agent (Claude Code) can
+# be allowed to run it without asking, while raw sbatch/srun/salloc still need
+# approval. The caps below are the guardrail: change them here, deliberately.
+#
+#   claude-job gpu [options] -- COMMAND...   1 GPU on ubcml (RTX A5000, 24 GB)
+#   claude-job cpu [options] -- COMMAND...   CPU only on ada_cpu_short
+#   claude-job status [JOBID]                your claude-* jobs (queue + recent)
+#   claude-job log JOBID [LINES]             tail a job's output
+#   claude-job cancel JOBID                  cancel one of your claude-* jobs
+#
+# Options: --time MIN, --cpus N, --mem GB, --name NAME, --dry-run
+#
+# Jobs run in the current directory, which must be on a filesystem the compute
+# nodes share (/global/scratch or your home). Output goes to
+# logs/claude/<name>-<jobid>.out there, and every submission is recorded in
+# logs/claude/jobs.tsv. If the directory has .claude/job-setup.sh, the job
+# sources it before running COMMAND (for activating environments, copying data
+# to $TMPDIR, and so on).
+set -euo pipefail
+
+# ---- caps (the guardrail) --------------------------------------------------
+MAX_ACTIVE=2                 # claude-* jobs queued or running at once
+GPU_PARTITION=ubcml
+GPU_ACCOUNT=rti
+GPU_MAX_MIN=30;  GPU_DEF_MIN=15
+GPU_MAX_CPUS=8;  GPU_DEF_CPUS=4
+GPU_MAX_MEM=64;  GPU_DEF_MEM=32
+CPU_PARTITION=ada_cpu_short
+CPU_MAX_MIN=180; CPU_DEF_MIN=30
+CPU_MAX_CPUS=16; CPU_DEF_CPUS=4
+CPU_MAX_MEM=64;  CPU_DEF_MEM=16
+LOGIN_HOST=${CLAUDE_JOB_LOGIN_HOST:-submit-cs}
+# -----------------------------------------------------------------------------
+
+die() { echo "claude-job: $*" >&2; exit 1; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+# Run a Slurm command here if this machine has Slurm, else on the login node.
+slurm() {
+  if command -v "$1" >/dev/null 2>&1; then "$@"
+  else ssh -o BatchMode=yes -o ConnectTimeout=15 "$LOGIN_HOST" "$(printf '%q ' "$@")"; fi
+}
+
+my_active_jobs() { slurm squeue -h -u "$USER" -o '%i %j' | awk '$2 ~ /^claude-/'; }
+
+is_int() { [[ $1 =~ ^[0-9]+$ ]]; }
+
+cmd=${1:-}; [ -n "$cmd" ] || usage 1; shift
+
+case $cmd in
+  -h|--help) usage 0 ;;
+
+  status)
+    if [ $# -ge 1 ]; then
+      is_int "$1" || die "JOBID must be a number"
+      slurm sacct -X -j "$1" -o JobID,JobName%30,Partition,State,Elapsed,Start,End,NodeList,ExitCode
+    else
+      echo "Queued or running:"; slurm squeue -u "$USER" -o '%.10i %.30j %.10P %.8T %.10M %.10l %R' | awk 'NR==1 || $2 ~ /^claude-/'
+      echo; echo "Finished in the last 2 days:"
+      slurm sacct -X -S now-2days -o JobID,JobName%30,Partition,State,Elapsed,ExitCode | awk 'NR<=2 || $2 ~ /^claude-/'
+    fi
+    exit ;;
+
+  log)
+    [ $# -ge 1 ] && is_int "$1" || die "usage: claude-job log JOBID [LINES]"
+    lines=${2:-80}; is_int "$lines" || die "LINES must be a number"
+    f=$(ls logs/claude/*-"$1".out 2>/dev/null | head -1) || true
+    [ -n "$f" ] || die "no log for job $1 under $(pwd)/logs/claude (run from the directory you submitted from)"
+    echo "== $f"; tail -n "$lines" "$f"
+    exit ;;
+
+  cancel)
+    [ $# -eq 1 ] && is_int "$1" || die "usage: claude-job cancel JOBID"
+    my_active_jobs | awk -v id="$1" '$1 == id {found=1} END {exit !found}' ||
+      die "job $1 is not one of your queued or running claude-* jobs"
+    slurm scancel "$1" && echo "cancelled $1"
+    exit ;;
+
+  gpu|cpu) kind=$cmd ;;
+  *) die "unknown command '$cmd' (try --help)" ;;
+esac
+
+# ---- submit ------------------------------------------------------------------
+if [ "$kind" = gpu ]; then
+  minutes=$GPU_DEF_MIN cpus=$GPU_DEF_CPUS mem=$GPU_DEF_MEM
+  max_min=$GPU_MAX_MIN max_cpus=$GPU_MAX_CPUS max_mem=$GPU_MAX_MEM
+else
+  minutes=$CPU_DEF_MIN cpus=$CPU_DEF_CPUS mem=$CPU_DEF_MEM
+  max_min=$CPU_MAX_MIN max_cpus=$CPU_MAX_CPUS max_mem=$CPU_MAX_MEM
+fi
+name=job dry=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --time) minutes=${2:?}; shift 2 ;;
+    --cpus) cpus=${2:?}; shift 2 ;;
+    --mem)  mem=${2:?}; shift 2 ;;
+    --name) name=${2:?}; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    --) shift; break ;;
+    *) die "unknown option '$1' (put the command after --)" ;;
+  esac
+done
+[ $# -gt 0 ] || die "no command given (put it after --)"
+for v in minutes cpus mem; do is_int "${!v}" && [ "${!v}" -gt 0 ] || die "--${v/minutes/time} must be a positive whole number"; done
+[ "$minutes" -le "$max_min" ]  || die "--time $minutes is over the $kind cap of $max_min minutes"
+[ "$cpus" -le "$max_cpus" ]    || die "--cpus $cpus is over the $kind cap of $max_cpus"
+[ "$mem" -le "$max_mem" ]      || die "--mem $mem is over the $kind cap of $max_mem GB"
+[[ $name =~ ^[A-Za-z0-9_.-]{1,40}$ ]] || die "--name may use letters, digits, . _ - (max 40)"
+
+dir=$(pwd -P)
+home_real=$(cd "$HOME" && pwd -P)
+case $dir in
+  /global/scratch/*|"$home_real"|"$home_real"/*) ;;
+  *) die "run from a directory the compute nodes can see (/global/scratch/... or your home), not $dir" ;;
+esac
+
+if [ "$dry" = 0 ]; then
+  active=$(my_active_jobs | wc -l)
+  [ "$active" -lt "$MAX_ACTIVE" ] ||
+    die "you already have $active claude-* jobs queued or running (cap $MAX_ACTIVE); wait, or cancel one with 'claude-job cancel JOBID'"
+fi
+
+# Per-repository Python environment outside the checkout, so worktrees share it
+# and it never lands in the 10 GB home directory. Keyed by the main repo's name.
+if [ -f pyproject.toml ] && [ -z "${UV_PROJECT_ENVIRONMENT:-}" ]; then
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+  repo=$(basename "$(dirname "${common:-$dir/.git}")")
+  UV_PROJECT_ENVIRONMENT=/global/scratch/$USER/venvs/$repo
+fi
+
+mkdir -p logs/claude/.scripts
+[ -f logs/claude/.gitignore ] || echo '*' > logs/claude/.gitignore
+stamp=$(date +%Y%m%d-%H%M%S)
+script=logs/claude/.scripts/$stamp-$name.sbatch
+jobname=claude-$name
+{
+  echo "#!/bin/bash"
+  echo "#SBATCH --job-name=$jobname"
+  echo "#SBATCH --time=$minutes"
+  echo "#SBATCH --cpus-per-task=$cpus"
+  echo "#SBATCH --mem=${mem}G"
+  echo "#SBATCH --output=$dir/logs/claude/$name-%j.out"
+  if [ "$kind" = gpu ]; then
+    echo "#SBATCH --partition=$GPU_PARTITION"
+    echo "#SBATCH --account=$GPU_ACCOUNT"
+    echo "#SBATCH --gres=gpu:1"
+  else
+    echo "#SBATCH --partition=$CPU_PARTITION"
+  fi
+  cat <<HDR
+set -o pipefail
+[ -f "\$HOME/scripts/env.sh" ] && source "\$HOME/scripts/env.sh"
+${UV_PROJECT_ENVIRONMENT:+export UV_PROJECT_ENVIRONMENT=$(printf '%q' "$UV_PROJECT_ENVIRONMENT")}
+cd $(printf '%q' "$dir") || exit 1
+echo "== claude-job \$SLURM_JOB_ID ($kind) on \$(hostname) at \$(date)"
+echo "== dir: \$(pwd)   TMPDIR: \${TMPDIR:-unset}   CPUs: \$SLURM_CPUS_PER_TASK"
+command -v nvidia-smi >/dev/null && nvidia-smi -L
+[ -f .claude/job-setup.sh ] && { echo "== sourcing .claude/job-setup.sh"; source .claude/job-setup.sh; }
+printf '== command: %s\n' $(printf '%q' "$*")
+echo "== ---------------------------------------------"
+start=\$(date +%s)
+$(printf '%q ' "$@")
+status=\$?
+echo "== ---------------------------------------------"
+echo "== exit status \$status after \$(( \$(date +%s) - start ))s"
+exit \$status
+HDR
+} > "$script"
+
+if [ "$dry" = 1 ]; then
+  echo "Dry run; would submit $script:"; cat "$script"; exit 0
+fi
+
+out=$(slurm sbatch --parsable "$dir/$script") || die "sbatch failed: $out"
+jobid=${out%%;*}
+[ -f logs/claude/jobs.tsv ] || printf 'submitted\tjobid\tkind\tname\tminutes\tcommand\n' > logs/claude/jobs.tsv
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$jobid" "$kind" "$name" "$minutes" "$*" >> logs/claude/jobs.tsv
+echo "Submitted $kind job $jobid ($jobname, ${minutes} min max)."
+echo "Output: $dir/logs/claude/$name-$jobid.out"
+echo "Check:  claude-job status $jobid    claude-job log $jobid"
