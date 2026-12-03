@@ -35,7 +35,7 @@ replaces. After `git pull`, re-run it to pick up new permission rules.
   explicitly allowed needs approval (sent as a push notification if enabled with
   `/config`).
 - **Allowed without asking** (`claude/settings.json`): `claude-job`, Slurm status
-  commands (`squeue`, `sacct`, `sinfo`, also via `ssh submit-cs`), `nvidia-smi`,
+  commands (`squeue`, `sacct`, `sinfo`; from lab machines use `claude-job status`), `nvidia-smi`,
   `sleep`, and read-only git commands.
 - **Denied outright:** SSH to Vulcan, force-pushes and pushes to main/master, and
   edits to `~/scripts`, `~/.claude`, `~/.bashrc` and `~/.ssh` (so Claude can't

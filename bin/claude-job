@@ -32,6 +32,9 @@ CPU_MAX_MIN=180; CPU_DEF_MIN=30
 CPU_MAX_CPUS=16; CPU_DEF_CPUS=4
 CPU_MAX_MEM=64;  CPU_DEF_MEM=16
 LOGIN_HOST=${CLAUDE_JOB_LOGIN_HOST:-submit-cs}
+# Slurm's bin directory on the login node. A plain `ssh host cmd` doesn't run a
+# login shell there, so this isn't on PATH unless we add it.
+SLURM_BIN=${CLAUDE_JOB_SLURM_BIN:-/opt/slurm/bin}
 # -----------------------------------------------------------------------------
 
 die() { echo "claude-job: $*" >&2; exit 1; }
@@ -40,7 +43,9 @@ usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 # Run a Slurm command here if this machine has Slurm, else on the login node.
 slurm() {
   if command -v "$1" >/dev/null 2>&1; then "$@"
-  else ssh -o BatchMode=yes -o ConnectTimeout=15 "$LOGIN_HOST" "$(printf '%q ' "$@")"; fi
+  elif [ -x "$SLURM_BIN/$1" ]; then PATH="$SLURM_BIN:$PATH" "$@"
+  else ssh -o BatchMode=yes -o ConnectTimeout=15 "$LOGIN_HOST" \
+         "PATH=$(printf '%q' "$SLURM_BIN"):\$PATH $(printf '%q ' "$@")"; fi
 }
 
 my_active_jobs() { slurm squeue -h -u "$USER" -o '%i %j' | awk '$2 ~ /^claude-/'; }
