@@ -1,0 +1,60 @@
+# Shared Git config, included from ~/.gitconfig.
+#
+# Machine-specific settings (user.name, user.email, credentials) stay in
+# ~/.gitconfig itself, not here.
+#
+# To add something here from the command line, write to this file directly:
+#   git config --file ~/scripts/dotfiles/gitconfig alias.x "..."
+# (plain `git config --global` writes to ~/.gitconfig instead)
+#
+# List active aliases:  git config --get-regexp alias
+
+[alias]
+    # --- everyday ---
+    s       = status -sb                  # short status, with branch/ahead/behind line
+    a       = add
+    ap      = add -p                      # stage hunk by hunk
+    aa      = add --all                   # stage everything, incl. new and deleted files
+    c       = commit
+    d       = diff                        # unstaged changes
+    ds      = diff --staged               # what you're about to commit
+    b       = branch
+    co      = checkout
+
+    # --- history ---
+    l       = log --oneline               # quick look at recent commits
+    lg      = log --oneline --graph --decorate --all   # full branch tree
+
+    # --- fixing things (only on commits you haven't pushed) ---
+    amend   = commit --amend --no-edit    # fold staged changes into the last commit
+    undo    = reset --soft HEAD~1         # undo last commit, keep its changes staged
+    unstage = restore --staged            # g unstage <file>
+
+    # --- pushing ---
+    p       = push
+    pf      = push --force-with-lease     # force-push, but refuse if someone else pushed
+
+[push]
+    autoSetupRemote = true                # first push of a new branch sets upstream (Git 2.37+)
+
+[fetch]
+    prune = true                          # forget remote branches that were deleted
+
+[branch]
+    sort = -committerdate                 # `g b` lists most recently used branches first
+
+[help]
+    autocorrect = prompt                  # "g stauts" offers to run "status"
+
+[rerere]
+    enabled = true                        # remember conflict resolutions and reapply them
+
+[merge]
+    conflictstyle = zdiff3                # conflict markers also show the original (Git 2.35+)
+
+[diff]
+    algorithm = histogram                 # often more readable diffs
+
+[rebase]
+    autosquash = true                     # `rebase -i` auto-arranges `commit --fixup` commits
+
