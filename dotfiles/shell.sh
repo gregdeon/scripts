@@ -19,3 +19,16 @@ elif [ -n "$BASH_VERSION" ]; then
         __git_complete g __git_main
     fi
 fi
+
+va() {
+  local dir="$PWD"
+  while [[ -n "$dir" && ! -f "$dir/.venv/bin/activate" ]]; do
+    dir="${dir%/*}"
+  done
+  if [[ -n "$dir" ]]; then
+    source "$dir/.venv/bin/activate"
+  else
+    echo "No .venv found" >&2
+    return 1
+  fi
+}
